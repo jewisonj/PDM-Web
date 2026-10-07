@@ -286,6 +286,10 @@ async def update_item(item_number: str, item: ItemUpdate, upsert: bool = False):
             if new_cut_time:
                 supabase.table("items").update({"cut_time": new_cut_time}).eq("id", updated_item["id"]).execute()
                 updated_item["cut_time"] = new_cut_time
+        # Auto-set needs_dxf=true for sheet metal parts (items with thickness)
+        if thickness and not updated_item.get("needs_dxf"):
+            supabase.table("items").update({"needs_dxf": True}).eq("id", updated_item["id"]).execute()
+            updated_item["needs_dxf"] = True
         return updated_item
 
     # Item doesn't exist - create if upsert mode
@@ -314,6 +318,10 @@ async def update_item(item_number: str, item: ItemUpdate, upsert: bool = False):
                 if new_cut_time:
                     supabase.table("items").update({"cut_time": new_cut_time}).eq("id", created_item["id"]).execute()
                     created_item["cut_time"] = new_cut_time
+            # Auto-set needs_dxf=true for sheet metal parts (items with thickness)
+            if thickness and not created_item.get("needs_dxf"):
+                supabase.table("items").update({"needs_dxf": True}).eq("id", created_item["id"]).execute()
+                created_item["needs_dxf"] = True
             return created_item
         except Exception as e:
             if "duplicate key" in str(e).lower() or "23505" in str(e):
