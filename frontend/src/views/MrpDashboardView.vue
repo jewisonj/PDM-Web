@@ -71,6 +71,7 @@ const packetUrl = ref<string | null>(null)
 const packetUrls = ref<string[] | null>(null)  // For split packets
 const showPacketConfirm = ref(false)  // Confirmation for regenerating existing packet
 const showPacketDropdown = ref(false)  // Dropdown for split packet downloads
+const showMoreNav = ref(false)  // "More" nav dropdown
 const downloadingDXFs = ref(false)
 const completionData = ref<{item_id: string, station_id: string}[]>([])
 
@@ -1228,6 +1229,7 @@ defineExpose({ openNestModal })
         <h1>MRP Dashboard</h1>
       </div>
       <div class="header-actions">
+        <!-- Primary nav tiles -->
         <button class="nav-btn routing" @click="goToRouting()">
           <span class="nav-dot routing"></span>
           Routing Editor
@@ -1244,38 +1246,53 @@ defineExpose({ openNestModal })
           <span class="nav-dot cost-report"></span>
           Cost Report
         </button>
-        <button class="nav-btn materials" @click="goToRawMaterials">
-          <span class="nav-dot materials"></span>
-          Raw Materials
-        </button>
-        <button class="nav-btn settings" @click="goToCostSettings">
-          <span class="nav-dot settings"></span>
-          Cost Settings
-        </button>
-        <button class="nav-btn kits" @click="goToKits">
-          <span class="nav-dot kits"></span>
-          Vendor Kits
-        </button>
-        <button class="nav-btn design-book" @click="goToDesignBook">
-          <span class="nav-dot design-book"></span>
-          Design Book
-        </button>
-        <button class="nav-btn assistant" @click="goToAssistant">
-          <span class="nav-dot assistant"></span>
-          Ask PDM
-        </button>
-        <button class="nav-btn shop-notes" @click="goToShopNotes">
-          <span class="nav-dot shop-notes"></span>
-          Shop Notes<span v-if="newShopNotes > 0" class="nav-badge">{{ newShopNotes }}</span>
-        </button>
-        <button class="refresh-btn" @click="refreshDashboard" :disabled="loading">
-          <i :class="loading ? 'pi pi-spin pi-spinner' : 'pi pi-refresh'"></i>
-          {{ loading ? 'Loading...' : 'Refresh' }}
-        </button>
-        <button class="primary-btn" @click="showNewProjectModal = true">
-          <i class="pi pi-plus"></i>
-          New Project
-        </button>
+
+        <!-- More dropdown -->
+        <div class="more-dropdown" @mouseleave="showMoreNav = false">
+          <button class="nav-btn more-btn" @click="showMoreNav = !showMoreNav">
+            <i class="pi pi-ellipsis-h"></i>
+            More
+            <span v-if="newShopNotes > 0" class="nav-badge">{{ newShopNotes }}</span>
+          </button>
+          <div v-if="showMoreNav" class="more-dropdown-menu">
+            <button class="dropdown-nav-btn materials" @click="goToRawMaterials(); showMoreNav = false">
+              <span class="nav-dot materials"></span>
+              Raw Materials
+            </button>
+            <button class="dropdown-nav-btn settings" @click="goToCostSettings(); showMoreNav = false">
+              <span class="nav-dot settings"></span>
+              Cost Settings
+            </button>
+            <button class="dropdown-nav-btn kits" @click="goToKits(); showMoreNav = false">
+              <span class="nav-dot kits"></span>
+              Vendor Kits
+            </button>
+            <button class="dropdown-nav-btn design-book" @click="goToDesignBook(); showMoreNav = false">
+              <span class="nav-dot design-book"></span>
+              Design Book
+            </button>
+            <button class="dropdown-nav-btn assistant" @click="goToAssistant(); showMoreNav = false">
+              <span class="nav-dot assistant"></span>
+              Ask PDM
+            </button>
+            <button class="dropdown-nav-btn shop-notes" @click="goToShopNotes(); showMoreNav = false">
+              <span class="nav-dot shop-notes"></span>
+              Shop Notes<span v-if="newShopNotes > 0" class="nav-badge">{{ newShopNotes }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Stacked action buttons -->
+        <div class="action-btn-stack">
+          <button class="refresh-btn" @click="refreshDashboard" :disabled="loading">
+            <i :class="loading ? 'pi pi-spin pi-spinner' : 'pi pi-refresh'"></i>
+            Refresh
+          </button>
+          <button class="primary-btn" @click="showNewProjectModal = true">
+            <i class="pi pi-plus"></i>
+            New Project
+          </button>
+        </div>
       </div>
     </header>
 
@@ -2014,6 +2031,66 @@ defineExpose({ openNestModal })
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 999px;
+}
+
+/* More dropdown */
+.more-dropdown {
+  position: relative;
+}
+
+.more-btn {
+  min-width: 90px;
+  justify-content: center;
+}
+
+.more-dropdown-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 100;
+  min-width: 180px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+}
+
+.dropdown-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #374151;
+  border: none;
+  color: white;
+  padding: 10px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  width: 100%;
+}
+
+.dropdown-nav-btn:hover {
+  background: #4b5563;
+}
+
+/* Stacked action buttons */
+.action-btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.action-btn-stack .refresh-btn,
+.action-btn-stack .primary-btn {
+  padding: 6px 12px;
+  font-size: 12px;
 }
 
 .refresh-btn {

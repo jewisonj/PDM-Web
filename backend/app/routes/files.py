@@ -642,10 +642,16 @@ async def upload_file(
 
     file_record = result.data[0]
 
-    # Auto-queue FreeCAD flat-pattern generation for STEP files when item has auto_flatten set
+    # Auto-queue FreeCAD flat-pattern generation for STEP files when item has
+    # auto_flatten set, or has a thickness (sheet metal parts need a DXF)
     if file_type == "STEP":
-        item_check = supabase.table("items").select("auto_flatten").eq("id", item_id).single().execute()
-        if item_check.data and item_check.data.get("auto_flatten", False):
+        item_check = supabase.table("items").select("auto_flatten, thickness").eq("id", item_id).single().execute()
+        item_data = item_check.data or {}
+        try:
+            has_thickness = float(item_data.get("thickness") or 0) > 0
+        except (TypeError, ValueError):
+            has_thickness = False
+        if item_data.get("auto_flatten", False) or has_thickness:
             print(f"Auto-queuing DXF generation for {clean_item_number}", flush=True)
             supabase.table("work_queue").insert({
                 "item_id": item_id,
