@@ -50,6 +50,93 @@ import Import
 import importDXF
 
 
+def sheet_thickness(shape):
+    """Plate thickness (mm): gap between the largest planar face and the
+    nearest planar face parallel to it."""
+    planar = [f for f in shape.Faces if 'Plane' in f.Surface.TypeId]
+    if not planar:
+        return None
+    ref = max(planar, key=lambda f: f.Area)
+    n = ref.normalAt(0, 0)
+    p0 = ref.Vertexes[0].Point
+    gaps = []
+    for f in planar:
+        if f.isSame(ref) or abs(abs(f.normalAt(0, 0).dot(n)) - 1.0) > 1e-4:
+            continue
+        gap = abs((f.Vertexes[0].Point - p0).dot(n))
+        if gap > 0.01:
+            gaps.append(gap)
+    return min(gaps) if gaps else None
+
+
+def check_blank_area(original_shape, flat_face, tolerance=0.03):
+    """Raise if the flat face can't be the whole blank (area * thickness must
+    match the part's volume)."""
+    t = sheet_thickness(original_shape)
+    if not t:
+        print("Blank area check skipped: could not measure thickness")
+        return
+    expected = original_shape.Volume / t
+    ratio = flat_face.Area / expected
+    print(f"Blank area check: thickness {t / 25.4:.4f}\", flat area {flat_face.Area:.0f}mm^2 "
+          f"vs volume/thickness {expected:.0f}mm^2 (ratio {ratio:.3f})")
+    if abs(ratio - 1.0) > tolerance:
+        raise RuntimeError(
+            f"Flat pattern is incomplete: its area is {ratio:.0%} of the part's "
+            f"volume/thickness. The unfold likely failed and only one face was "
+            f"exported. Not writing a DXF."
+        )
+
+
+def merge_coplanar_faces(ref_face, faces):
+    """The unfolder can leave the flat side split into separate coplanar faces
+    (web, unrolled bend, flange). Fuse every face lying in ref_face's plane so
+    the whole blank is exported, not just its largest piece."""
+    if 'Plane' not in ref_face.Surface.TypeId:
+        return ref_face
+    n = ref_face.normalAt(0, 0)
+    p0 = ref_face.Vertexes[0].Point
+    same_plane = [f for f in faces
+                  if not f.isSame(ref_face)
+                  and 'Plane' in f.Surface.TypeId
+                  and abs(abs(f.normalAt(0, 0).dot(n)) - 1.0) < 1e-6
+                  and abs((f.Vertexes[0].Point - p0).dot(n)) < 0.01]
+    if not same_plane:
+        return ref_face
+    pieces = [ref_face] + same_plane
+    expected_area = sum(f.Area for f in pieces)
+    result = None
+    try:
+        # Rebuild every edge from its curve parameters: the unrolled bend
+        # strip can come back with broken vertex references (seen where bend
+        # relief notches cross the bend), while its curves are still right.
+        edges = []
+        for f in pieces:
+            for e in f.Edges:
+                edges.append(e.Curve.toShape(e.FirstParameter, e.LastParameter))
+        # Edges shared by two neighbouring pieces (e.g. web/bend seam) are
+        # interior: drop both copies, keep the outline.
+        mids = [e.valueAt((e.FirstParameter + e.LastParameter) / 2) for e in edges]
+        boundary = [e for i, e in enumerate(edges)
+                    if not any(j != i and abs(edges[j].Length - e.Length) < 0.01
+                               and mids[j].distanceToPoint(mids[i]) < 0.01
+                               for j in range(len(edges)))]
+        wires = [Part.Wire(group) for group in Part.sortEdges(boundary)]
+        candidate = Part.makeFace(wires, "Part::FaceMakerBullseye")
+        if abs(candidate.Area - expected_area) < expected_area * 0.001:
+            result = candidate
+        else:
+            print(f"  Coplanar merge gave {candidate.Area:.0f}mm^2, expected {expected_area:.0f}mm^2")
+    except Exception as ex:
+        print(f"  Coplanar merge failed: {ex}")
+    if result is None:
+        print("WARNING: could not merge coplanar faces; using the largest one only")
+        return ref_face
+    print(f"Merged {len(same_plane)} coplanar face(s) into the flat face "
+          f"({ref_face.Area:.0f} -> {result.Area:.0f}mm^2)")
+    return result
+
+
 def flatten_sheetmetal(step_file, output_dxf=None, k_factor=0.35):
     """Flatten a sheet metal STEP file to DXF"""
     global _log_file
@@ -139,7 +226,7 @@ def flatten_sheetmetal(step_file, output_dxf=None, k_factor=0.35):
 
     # Get flat face (largest face of unfolded shape)
     flat_faces = sorted(unfold_obj.Shape.Faces, key=lambda f: f.Area, reverse=True)
-    flat_face = flat_faces[0]
+    flat_face = merge_coplanar_faces(flat_faces[0], flat_faces)
     print(f"\nUsing largest face (area={flat_face.Area:.1f}mm^2)")
     print(f"  Face has {len(flat_face.Wires)} wires, {len(flat_face.Edges)} edges")
 
@@ -280,6 +367,12 @@ def flatten_sheetmetal(step_file, output_dxf=None, k_factor=0.35):
         part_height = max_y - min_y
 
         print(f"Direct face dimensions: {part_width:.3f}\" x {part_height:.3f}\"")
+
+    # Sanity check: a correct blank has area ~= part volume / thickness.
+    # The flat-part fallbacks above export the largest face of the ORIGINAL
+    # part, which for a bent part is just one flange or the web -- the bends
+    # and other flanges silently go missing (e.g. a 57" blank exported as 49").
+    check_blank_area(imported_obj.Shape, flat_face)
 
     # Create 2D edges from the flat face outline
     print("\nCreating 2D geometry for DXF export...")
