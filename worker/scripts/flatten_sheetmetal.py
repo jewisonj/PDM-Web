@@ -88,6 +88,55 @@ def check_blank_area(original_shape, flat_face, tolerance=0.03):
         )
 
 
+def merge_coplanar_faces(ref_face, faces):
+    """The unfolder can leave the flat side split into separate coplanar faces
+    (web, unrolled bend, flange). Fuse every face lying in ref_face's plane so
+    the whole blank is exported, not just its largest piece."""
+    if 'Plane' not in ref_face.Surface.TypeId:
+        return ref_face
+    n = ref_face.normalAt(0, 0)
+    p0 = ref_face.Vertexes[0].Point
+    same_plane = [f for f in faces
+                  if not f.isSame(ref_face)
+                  and 'Plane' in f.Surface.TypeId
+                  and abs(abs(f.normalAt(0, 0).dot(n)) - 1.0) < 1e-6
+                  and abs((f.Vertexes[0].Point - p0).dot(n)) < 0.01]
+    if not same_plane:
+        return ref_face
+    pieces = [ref_face] + same_plane
+    expected_area = sum(f.Area for f in pieces)
+    result = None
+    try:
+        # Rebuild every edge from its curve parameters: the unrolled bend
+        # strip can come back with broken vertex references (seen where bend
+        # relief notches cross the bend), while its curves are still right.
+        edges = []
+        for f in pieces:
+            for e in f.Edges:
+                edges.append(e.Curve.toShape(e.FirstParameter, e.LastParameter))
+        # Edges shared by two neighbouring pieces (e.g. web/bend seam) are
+        # interior: drop both copies, keep the outline.
+        mids = [e.valueAt((e.FirstParameter + e.LastParameter) / 2) for e in edges]
+        boundary = [e for i, e in enumerate(edges)
+                    if not any(j != i and abs(edges[j].Length - e.Length) < 0.01
+                               and mids[j].distanceToPoint(mids[i]) < 0.01
+                               for j in range(len(edges)))]
+        wires = [Part.Wire(group) for group in Part.sortEdges(boundary)]
+        candidate = Part.makeFace(wires, "Part::FaceMakerBullseye")
+        if abs(candidate.Area - expected_area) < expected_area * 0.001:
+            result = candidate
+        else:
+            print(f"  Coplanar merge gave {candidate.Area:.0f}mm^2, expected {expected_area:.0f}mm^2")
+    except Exception as ex:
+        print(f"  Coplanar merge failed: {ex}")
+    if result is None:
+        print("WARNING: could not merge coplanar faces; using the largest one only")
+        return ref_face
+    print(f"Merged {len(same_plane)} coplanar face(s) into the flat face "
+          f"({ref_face.Area:.0f} -> {result.Area:.0f}mm^2)")
+    return result
+
+
 def flatten_sheetmetal(step_file, output_dxf=None, k_factor=0.35):
     """Flatten a sheet metal STEP file to DXF"""
     global _log_file
@@ -177,7 +226,7 @@ def flatten_sheetmetal(step_file, output_dxf=None, k_factor=0.35):
 
     # Get flat face (largest face of unfolded shape)
     flat_faces = sorted(unfold_obj.Shape.Faces, key=lambda f: f.Area, reverse=True)
-    flat_face = flat_faces[0]
+    flat_face = merge_coplanar_faces(flat_faces[0], flat_faces)
     print(f"\nUsing largest face (area={flat_face.Area:.1f}mm^2)")
     print(f"  Face has {len(flat_face.Wires)} wires, {len(flat_face.Edges)} edges")
 
