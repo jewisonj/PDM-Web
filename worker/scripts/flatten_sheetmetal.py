@@ -50,6 +50,44 @@ import Import
 import importDXF
 
 
+def sheet_thickness(shape):
+    """Plate thickness (mm): gap between the largest planar face and the
+    nearest planar face parallel to it."""
+    planar = [f for f in shape.Faces if 'Plane' in f.Surface.TypeId]
+    if not planar:
+        return None
+    ref = max(planar, key=lambda f: f.Area)
+    n = ref.normalAt(0, 0)
+    p0 = ref.Vertexes[0].Point
+    gaps = []
+    for f in planar:
+        if f.isSame(ref) or abs(abs(f.normalAt(0, 0).dot(n)) - 1.0) > 1e-4:
+            continue
+        gap = abs((f.Vertexes[0].Point - p0).dot(n))
+        if gap > 0.01:
+            gaps.append(gap)
+    return min(gaps) if gaps else None
+
+
+def check_blank_area(original_shape, flat_face, tolerance=0.03):
+    """Raise if the flat face can't be the whole blank (area * thickness must
+    match the part's volume)."""
+    t = sheet_thickness(original_shape)
+    if not t:
+        print("Blank area check skipped: could not measure thickness")
+        return
+    expected = original_shape.Volume / t
+    ratio = flat_face.Area / expected
+    print(f"Blank area check: thickness {t / 25.4:.4f}\", flat area {flat_face.Area:.0f}mm^2 "
+          f"vs volume/thickness {expected:.0f}mm^2 (ratio {ratio:.3f})")
+    if abs(ratio - 1.0) > tolerance:
+        raise RuntimeError(
+            f"Flat pattern is incomplete: its area is {ratio:.0%} of the part's "
+            f"volume/thickness. The unfold likely failed and only one face was "
+            f"exported. Not writing a DXF."
+        )
+
+
 def flatten_sheetmetal(step_file, output_dxf=None, k_factor=0.35):
     """Flatten a sheet metal STEP file to DXF"""
     global _log_file
@@ -280,6 +318,12 @@ def flatten_sheetmetal(step_file, output_dxf=None, k_factor=0.35):
         part_height = max_y - min_y
 
         print(f"Direct face dimensions: {part_width:.3f}\" x {part_height:.3f}\"")
+
+    # Sanity check: a correct blank has area ~= part volume / thickness.
+    # The flat-part fallbacks above export the largest face of the ORIGINAL
+    # part, which for a bent part is just one flange or the web -- the bends
+    # and other flanges silently go missing (e.g. a 57" blank exported as 49").
+    check_blank_area(imported_obj.Shape, flat_face)
 
     # Create 2D edges from the flat face outline
     print("\nCreating 2D geometry for DXF export...")
